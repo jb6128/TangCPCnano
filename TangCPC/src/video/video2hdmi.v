@@ -15,7 +15,7 @@ module video2hdmi (
           input        load_en,  // show the ROM load progress bar
           input  [4:0] load_blk, // bar cells filled (0..16)
           input [1:0]  vmode,    // Atari ST video mode
-          input [1:0]  screen,   // screen mode (std, overscan, wide)
+          input [1:0]  screen,   // active width (PAL): 0 = 768, 1 = 800, 2 / 3 = 720 px
           input        fullscreen, // 1: tell the display 16:9 (VIC 18), 0: 4:3 (VIC 17)
 
           input [5:0]  r,

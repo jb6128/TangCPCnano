@@ -90,7 +90,7 @@ wire [39:0] vtiming0  = {  10'd526, std?10'd480:10'd484,  10'd9,  10'd6 };
 wire [7:0] cea0 = 8'd2; // CEA is HDMI mode in group 1
    
 // PAL     832x576@50hz  aspect 1.44   948x576@50hz
-wire [43:0] htiming1  = { 11'd1024, std?11'd768:11'd800, 11'd24, 11'd72 };  
+wire [43:0] htiming1  = { 11'd1024, (screen == 2'd0)?11'd768:(screen == 2'd1)?11'd800:11'd720, 11'd24, 11'd72 };  
 wire [39:0] vtiming1  = {  10'd624, 10'd576,  10'd5,  10'd5 };
 wire [7:0] cea1 = fullscreen ? 8'd18 : 8'd17;   // 720x576p50: VIC 17 = 4:3, VIC 18 = 16:9
    
@@ -109,14 +109,9 @@ wire [91:0] timing =
             (stmode == 2'd1)?timing1:
             timing2;
 
-// demux timing parameters, in wide mode make the display wider, so the
-// area actually being used by the ST takes up a smaller fraction of the
-// whole width
-wire [10:0] wide_extra_width  = (screen==2'd2)?11'd80:11'd0;
-
+// demux timing parameters
 wire [10:0] frame_width       = timing[91:81];
-wire [10:0] screen_width_real = timing[80:70];   
-wire [10:0] screen_width      = timing[80:70] + wide_extra_width;   
+wire [10:0] screen_width      = timing[80:70];
 wire [10:0] hsync_pulse_start = timing[69:59];
 wire [10:0] hsync_pulse_size  = timing[58:48];
 
@@ -134,7 +129,7 @@ reg [9:0] cy;
 reg       cy_pv = 1'b0;     // a row-counter load is pending (applied at the next row boundary)
 reg [9:0] cy_pn;
 // ROM load progress bar (start-up): 400 x 8 px box with a white frame, 16 cells of 25 px filled green.
-wire [10:0] bar_x     = std ? 11'd24 : 11'd40;    // progress bar stays centred in the 768 / 800 px window (the box itself is laid out for 720 px)
+wire [10:0] bar_x     = (screen == 2'd0) ? 11'd24 : (screen == 2'd1) ? 11'd40 : 11'd0;    // progress bar stays centred in the 768 / 800 / 720 px window (the box itself is laid out for 720 px)
 wire [10:0] bx        = cx - bar_x;
 wire        bar_box   = bx >= 11'd158 && bx < 11'd562 && cy >= 10'd282 && cy < 10'd294 && cx >= bar_x;
 wire        bar_inner = bx >= 11'd160 && bx < 11'd560 && cy >= 10'd284 && cy < 10'd292 && cx >= bar_x;
@@ -284,7 +279,7 @@ generate
             else
             begin
                 mode <= data_island_guard ? 3'd4 : data_island_period ? 3'd3 : video_guard ? 3'd2 : video_data_period ? 3'd1 : 3'd0;
-                video_data <= (cx >= wide_extra_width/2 && cx < (screen_width_real + wide_extra_width/2) && cy < screen_height)?rgb_ovl:24'h000000;
+                video_data <= (cx < screen_width && cy < screen_height)?rgb_ovl:24'h000000;
                 control_data <= {{1'b0, data_island_preamble}, {1'b0, video_preamble || data_island_preamble}, {vsync, hsync}}; // ctrl3, ctrl2, ctrl1, ctrl0, vsync, hsync
                 data_island_data[11:4] <= packet_data[8:1];
                 data_island_data[3] <= cx != 0;
