@@ -224,6 +224,7 @@
         <listentry label="720 px" value="2"/>
         <listentry label="768 px" value="0"/>
         <listentry label="800 px" value="1"/>
+        <listentry label="768in720" value="3"/>
       </list>
       <list label="V pos:" id="Z" default="8">
         <listentry label="-8" value="0"/>

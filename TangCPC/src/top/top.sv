@@ -291,12 +291,13 @@ end
 // h_offset : décalage horizontal dans le line buffer scandoubler
 // Valeur calibrée visuellement via les boutons S1/S2 (voir ci-dessous)
 wire  [3:0] sys_hpos;   // OSD "H pos"
-wire  [1:0] sys_width;  // OSD "Width" (HDMI active width): 0 = 768 px (= 48 CRTC characters, the window of the RGB output), 1 = 800 px, 2 / 3 = 720 px (default, CEA 576p width, accepted by more sinks)
-wire        width_720 = sys_width[1];
+wire  [1:0] sys_width;  // OSD "Width" (HDMI active width): 0 = 768 px (= 48 CRTC characters, the window of the RGB output), 1 = 800 px, 2 = 720 px (default, CEA 576p width, accepted by more sinks), 3 = the 768 px window shrunk into 720 px (timing as 720)
+wire        width_720 = sys_width[1];                 // 720 px active (values 2 and 3)
+wire        width_fit = (sys_width == 2'd3);          // 768in720: scandoubler scales 16 -> 15
 wire        width_800 = (sys_width == 2'd1);
 // horizontal picture position: OSD "H pos", v = 0..15 shown as -8..+7 (plain unsigned value, the label is
 // only text). offset = 160 + 32*(v-8) = -96 + 32*v (mod 1024); default v=8 = 0 = offset 160, the centred picture.
-wire [9:0] h_offset_reg = 10'd928 + {1'b0, sys_hpos, 5'b00000} - (width_800 ? 10'd40 : width_720 ? 10'd0 : 10'd24);   // the window stays centred
+wire [9:0] h_offset_reg = 10'd928 + {1'b0, sys_hpos, 5'b00000} - (width_800 ? 10'd40 : (width_720 && !width_fit) ? 10'd0 : 10'd24);   // the window stays centred
 
 // --- Mode calibration horizontale (décommenter pour ajuster H_OFFSET) ---
 // Utilise S1 (+32 pixels) et S2 (-32 pixels) pour décaler l'image en temps réel.
@@ -1211,13 +1212,13 @@ scandoubler #(.HCNT_WIDTH(10)) scandoubler_inst (
     .b_out      ( sd_b          ),
     .hs_out     ( sd_hs         ),
     .vs_out     ( sd_vs         ),
-    .row_dim    ( sd_row_dim    )
+    .row_dim    ( sd_row_dim    ),
+    .scale      ( width_fit     ),
+    .mono       ( sys_mono      )
 );
 
 // Green monitor: the scandoubler line buffer is 4 bit per channel. B is unused in this mode, so G[3:2] of color_mix
-// (needed to tell the 27 inks apart) is carried in its place: sd_b[5:4]. 6-bit green = {G[7:4], G[3:2]}.
-wire [5:0] sd_g_f = sys_mono ? {sd_g[5:2], sd_b[5:4]} : sd_g;
-wire [5:0] sd_b_f = sys_mono ? 6'd0                   : sd_b;
+// (needed to tell the 27 inks apart) is carried in its place; the scandoubler puts the 6 bit green together again.
 
 // OSD 'Scanlines' (id s): the second HDMI row of every CPC line (row_dim, see scandoubler) is darkened by 25 / 50 / 75 %
 // (x*3/4, x/2, x/4) on the final 6-bit values, so the green monitor's carried bits are handled too. HDMI only; the
@@ -1232,8 +1233,8 @@ function automatic [5:0] sl_dim(input [5:0] x, input [1:0] m);
 endfunction
 wire       sl_on = sd_row_dim & (|sys_scan);
 wire [5:0] sl_r  = sl_on ? sl_dim(sd_r,   sys_scan) : sd_r;
-wire [5:0] sl_g  = sl_on ? sl_dim(sd_g_f, sys_scan) : sd_g_f;
-wire [5:0] sl_b  = sl_on ? sl_dim(sd_b_f, sys_scan) : sd_b_f;
+wire [5:0] sl_g  = sl_on ? sl_dim(sd_g,   sys_scan) : sd_g;
+wire [5:0] sl_b  = sl_on ? sl_dim(sd_b,   sys_scan) : sd_b;
 
 // -- Étage 3 : video2hdmi — TMDS --
 // Audio : YM2149 (8 bits non signés, ~0..190) -> 16 bits signés, composante continue retirée
@@ -1518,7 +1519,7 @@ video2hdmi video2hdmi_inst (
     .load_en      ( rom_busy     ),  // ROM load progress bar: start-up and also loads while the CPC runs (was rom_rst = start-up only)
     .load_blk     ( rom_prog     ),
     .vmode        ( 2'd1         ),  // PAL 50 Hz hardcodé (évite bascule NTSC/PAL au boot)
-    .screen       ( sys_width    ),  // 0 = 768 px, 1 = 800 px, 2 / 3 = 720 px active width (OSD 'Width')
+    .screen       ( sys_width    ),  // 0 = 768 px, 1 = 800 px, 2 / 3 = 720 px active width (OSD 'Width'; 3 = 768in720)
     .fullscreen   ( sys_wide     ),  // AVI InfoFrame: 16:9 (full screen) instead of 4:3
     .r            ( vid_r        ),
     .g            ( vid_g        ),

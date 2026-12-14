@@ -27,7 +27,7 @@
   "H"  horizontal picture position 0..8 (h_offset = 192 + 32*value, default 4)
   "T"  invert the tape input signal: normal(0), inverted(1)
   "U"  tape protection: off(0, SAVE records into the mounted tape image), on(1, default)
-  "X"  HDMI active width: 768 px (0, = RGB output window), 800 px (1, wider border), 720 px (2, default, CEA 576p width)
+  "X"  HDMI active width: 768 px (0, = RGB output window), 800 px (1, wider border), 720 px (2, default, CEA 576p width), 768in720 (3, scaled)
 
     As in the C64Nano the machine is held in reset after power-up until the
     MCU releases it ("R"=0), or after a timeout of about 3 s if no companion
@@ -93,7 +93,7 @@ module sysctrl (
   output reg  [3:0] system_hpos,
   output reg        system_tape_inv,
   output reg        system_tape_prot, // OSD id U: 1 = tape protected (default), 0 = SAVE records into the tape image
-  output reg  [1:0] system_width     // OSD id X: 0 = 768 px active width, 1 = 800 px, 2 = 720 px (default), 3 acts like 2
+  output reg  [1:0] system_width     // OSD id X: 0 = 768 px active width, 1 = 800 px, 2 = 720 px (default), 3 = 768 px scaled to 720
 );
 
 reg [3:0] state;

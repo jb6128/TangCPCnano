@@ -42,6 +42,11 @@ module scandoubler
 	input            grid_rst,
 	input            hcomp_en,
 
+	// OSD 'Width' = 768in720: shrink 768 source pixels to 720 output pixels (16 -> 15, linear interpolation)
+	input            scale,
+	// green monitor: b_in[3:2] carries the two low bits of the 6 bit green (the line buffer is 4 bit per channel)
+	input            mono,
+
 	// output interface
 	output reg       hs_out,
 	output reg       vs_out,
@@ -83,30 +88,37 @@ assign pixel_ena = bypass ? ce_x1 : ce_x2;
 
 // --------------------- create output signals -----------------
 // latch everything once more to make it glitch free
-reg [3:0] r;
-reg [3:0] g;
-reg [3:0] b;
+// 12 bit buffer word -> 6 bit per channel (r, g, b). Composed before the interpolation, so that the green
+// monitor's split 6 bit value is mixed as one number.
+function automatic [17:0] to_rgb6(input [11:0] p, input m);
+	to_rgb6 = { p[11:8], 2'b00,  p[7:4], (m ? p[3:2] : 2'b00),  (m ? 6'd0 : {p[3:0], 2'b00}) };
+endfunction
 
-always @(*) begin
-   b = sd_out[3:0];
-   g = sd_out[7:4];
-   r = sd_out[11:8];
-end
+// linear interpolation between two neighbouring source pixels, w = 0..15 sixteenths of the right one
+function automatic [5:0] mix(input [5:0] a, input [5:0] c, input [3:0] w);
+	reg [10:0] sum;
+	begin
+		sum = a * (5'd16 - {1'b0, w}) + c * {1'b0, w} + 11'd8;
+		mix = sum[9:4];
+	end
+endfunction
+
+wire [17:0] px_l = to_rgb6(sd_out, mono);             // the pixel of the 1:1 modes
+wire [17:0] px_r = to_rgb6(sd_buffer_next, mono);     // its right neighbour (scale only)
+wire [17:0] px   = !scale ? px_l : { mix(px_l[17:12], px_r[17:12], sc_w),
+                                     mix(px_l[11:6],  px_r[11:6],  sc_w),
+                                     mix(px_l[5:0],   px_r[5:0],   sc_w) };
 
 always @(posedge clk_sys) begin
 	if(bypass) begin
-		r_out <= { r, 2'b00 };
-		g_out <= { g, 2'b00 };
-		b_out <= { b, 2'b00 };
+		{r_out, g_out, b_out} <= px;
 		hs_out <= hs_sd;
 		vs_out <= vs_sd;
 	end else if(ce_x2) begin
 		hs_out <= hs_sd;
 		vs_out <= vs_sd;
 
-		r_out <= {r, 2'b00 };
-		g_out <= {g, 2'b00 };
-		b_out <= {b, 2'b00 };
+		{r_out, g_out, b_out} <= px;
 	end
 end
 
@@ -119,6 +131,8 @@ wire [11:0] sd_out = bypass ? sd_bypass_out : sd_buffer_out;
 
 // 2 lines of 2**HCNT_WIDTH pixels 3*4 bit RGB
 (* ramstyle = "no_rw_check" *) reg [11:0] sd_buffer[2*2**HCNT_WIDTH];
+// second copy with the same content: gives the interpolation the right neighbour in the same clock
+(* ramstyle = "no_rw_check" *) reg [11:0] sd_buffer2[2*2**HCNT_WIDTH];
 
 // use alternating sd_buffers when storing/reading data   
 reg        line_toggle;
@@ -151,7 +165,8 @@ always @(posedge clk_sys) begin
 		// begin of incoming hsync
 		if(hsD && !hs_in) line_toggle <= !line_toggle;
 
-		sd_buffer[{line_toggle, hcnt}] <= {r_in, g_in, b_in};
+		sd_buffer[{line_toggle, hcnt}]  <= {r_in, g_in, b_in};
+		sd_buffer2[{line_toggle, hcnt}] <= {r_in, g_in, b_in};
 	end
 end
 
@@ -193,6 +208,31 @@ always @(posedge clk_sys) if (gcnt == RD_SWAP) begin
 	row_dim <= (rd_sel == ~line_toggle);
 end
 
+// 768 -> 720: output column x reads source position x * 16/15 = x + floor(x/15) + (x mod 15)/15, counted from
+// the left edge of the 768 px window (top.sv passes the h_offset of the 768 px mode). sc_k = floor(x/15),
+// sc_p = x mod 15 belong to the column whose pixel is being read now. The pixel reaches the HDMI encoder two
+// clocks later and hdmi.sv shows the value sampled at cx = x + 1, so column x is read at cx = x - 1;
+// with cx = gcnt - 5 column 0 is read when gcnt = 4.
+reg [6:0] sc_k = 7'd0;
+reg [3:0] sc_p = 4'd0;
+reg [3:0] sc_w = 4'd0;                                // weight of the right pixel, round(sc_p * 16/15)
+always @(posedge clk_sys) begin
+	if(gcnt == 10'd3) begin
+		sc_k <= 7'd0;
+		sc_p <= 4'd0;
+	end else if(sc_p == 4'd14) begin
+		sc_k <= sc_k + 1'd1;
+		sc_p <= 4'd0;
+	end else begin
+		sc_p <= sc_p + 1'd1;
+	end
+	sc_w <= (sc_p >= 4'd8) ? sc_p + 4'd1 : sc_p;       // same delay as the line buffer read
+end
+
+wire [HCNT_WIDTH-1:0] rd_x  = sd_hcnt + h_offset + gcomp + (scale ? sc_k : 7'd0);
+wire [HCNT_WIDTH-1:0] rd_x1 = rd_x + 1'd1;
+reg [11:0] sd_buffer_next;
+
 // timing generation runs 32 MHz (twice the input signal analysis speed)
 always @(posedge clk_sys) begin
 	reg hsD;
@@ -210,7 +250,8 @@ always @(posedge clk_sys) begin
 		if(sd_hcnt == hs_rise) hs_sd <= 1;
 
 		// read data from line sd_buffer (h_offset shifts image horizontally)
-		sd_buffer_out <= sd_buffer[{rd_sel, sd_hcnt + h_offset + gcomp}];
+		sd_buffer_out  <= sd_buffer[{rd_sel, rd_x}];
+		sd_buffer_next <= sd_buffer2[{rd_sel, rd_x1}];
 		vs_sd <= vs_in;
 	end
 	if(bypass) begin
