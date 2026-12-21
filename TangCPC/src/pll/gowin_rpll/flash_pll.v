@@ -7,15 +7,16 @@
 //Device Version: C
 //Created Time: Mon Sep 18 14:59:13 2023
 
-// 27 MHz * 32 / 9 = 96.000 MHz (exact; VCO 768 MHz, PFD 3 MHz). Flash clock and, at the same time,
-// the input of pll_160m (27 MHz cannot make 160 MHz in one PLL: it would need *160/27).
+// 27 MHz * 32 / 9 = 96.000 MHz (exact; VCO 768 MHz, PFD 3 MHz). Flash clock, the input of pll_135m (HDMI) and,
+// divided by the fixed /3 output CLKOUTD3, clk32 = 32.000 MHz (the CPC system clock; clkout32).
 module flash_pll #(
     parameter PSDA = "1100"   // phase of CLKOUTP (SPI pin clock), see below
-) (clkout, lock, clkoutp, clkin);
+) (clkout, lock, clkoutp, clkout32, clkin);
 
 output clkout;
 output lock;
 output clkoutp;
+output clkout32;
 input clkin;
 
 wire clkoutd_o;
@@ -24,6 +25,7 @@ wire gw_vcc;
 wire gw_gnd;
 
 assign gw_vcc = 1'b1;
+assign clkout32 = clkoutd3_o;
 assign gw_gnd = 1'b0;
 
 rPLL #(

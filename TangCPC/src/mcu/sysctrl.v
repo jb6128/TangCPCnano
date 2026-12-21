@@ -27,7 +27,7 @@
   "H"  horizontal picture position 0..8 (h_offset = 192 + 32*value, default 4)
   "T"  invert the tape input signal: normal(0), inverted(1)
   "U"  tape protection: off(0, SAVE records into the mounted tape image), on(1, default)
-  "X"  HDMI active width: 768 px (0, = RGB output window), 800 px (1, wider border), 720 px (2, default, CEA 576p width), 768in720 (3, scaled)
+  "X"  HDMI active width (27 MHz, 864 px row): 720 px (0), 768in720 (1, default, scaled), 768 px (2, = RGB output window, narrow blanking); menu order = value order (the Companion cycles value+1 mod entries) (the Companion cycles value+1 mod entries)
 
     As in the C64Nano the machine is held in reset after power-up until the
     MCU releases it ("R"=0), or after a timeout of about 3 s if no companion
@@ -93,7 +93,7 @@ module sysctrl (
   output reg  [3:0] system_hpos,
   output reg        system_tape_inv,
   output reg        system_tape_prot, // OSD id U: 1 = tape protected (default), 0 = SAVE records into the tape image
-  output reg  [1:0] system_width     // OSD id X: 0 = 768 px active width, 1 = 800 px, 2 = 720 px (default), 3 = 768 px scaled to 720
+  output reg  [1:0] system_width     // OSD id X: 0 = 720 px, 1 = 768in720 (default, 768 px scaled to 720), 2 = 768 px active width, 3 = 720 px (not in the menu)
 );
 
 reg [3:0] state;
@@ -184,7 +184,7 @@ always @(posedge clk) begin
       system_hpos <= 4'd8;
       system_tape_inv <= 1'b0;
       system_tape_prot <= 1'b1;
-      system_width <= 2'd2;
+      system_width <= 2'd1;
    end else begin
       buttonsD <= buttons;
       buttonsD2 <= buttonsD;

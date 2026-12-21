@@ -50,7 +50,7 @@ add_file src/rtl/T80/T80_MCode.vhd
 add_file src/rtl/T80/T80.vhd
 add_file src/rtl/T80/T80pa.vhd
 add_file src/rtl/u765/u765.sv
-add_file src/pll/gowin_rpll/pll_160m.v
+add_file src/pll/gowin_rpll/pll_135m.v
 add_file src/pll/gowin_rpll/flash_pll.v
 add_file src/pll/gowin_clkdiv/gowin_clkdiv.v
 
@@ -59,6 +59,8 @@ add_file src/video/scandoubler.v
 add_file src/video/video_analyzer.v
 add_file src/video/video2hdmi.v
 add_file src/video/hdmi.sv
+add_file src/video/vcnt.sv
+add_file src/video/linebuf.sv
 add_file src/video/tmds_channel.sv
 add_file src/video/serializer.sv
 add_file src/video/packet_assembler.sv

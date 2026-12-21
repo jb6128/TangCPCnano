@@ -90,12 +90,14 @@ assign bl616_mon_tx = sys_snap ? snap_tx : uart_rx;
 
 // ---------------------------------------------------------------------------
 // PLLs
-//   flash_pll: 27 MHz * 32 / 9 → 96 MHz (flash SPI; also the input of pll_160m)
-//   pll_160m : 96 MHz * 5 / 3 → 160.000 MHz (HDMI TMDS), exact
-//              via CLKDIV /5 → 32.000 MHz (clk32 système)
-//   (until 0ce5820: 27 MHz * 53 / 9 = 159 MHz → clk32 = 31.8 MHz, 0.625 % too slow)
+//   flash_pll: 27 MHz * 32 / 9 -> 96 MHz (flash SPI; also the input of pll_135m)
+//              its fixed /3 output CLKOUTD3 -> 32.000 MHz = clk32 (CPC system clock, exact)
+//   pll_135m : 96 MHz * 45 / 32 -> 135.000 MHz (HDMI TMDS bit clock, DDR), exact
+//              via CLKDIV /5 -> 27.000 MHz = clk27 (HDMI pixel clock: 864 x 624 = 50.08 Hz, the same row rate as clk32 / 1024)
+//   (until 228356d: pll_160m 96 MHz * 5 / 3 = 160 MHz, CLKDIV /5 = clk32, HDMI at 32 MHz; before 0ce5820: 27 * 53 / 9 = 159 MHz)
 // ---------------------------------------------------------------------------
-wire clk160;
+wire clk135;
+wire clk27;
 wire clk32;
 wire flash_clk;
 wire flash_clk_shifted;     // 96 MHz, phase FLASH_PSDA ("0000" = no shift in this build) → mspi_clk
@@ -155,7 +157,7 @@ wire pll_lock = pll_lock_hdmi && pll_lock_flash;
 // after they lock. The lock signals are asynchronous to clk32; using them directly
 // released the reset at a different clk32 edge for different registers, and the SDRAM
 // needs a stable clock for >= 100-200 us before its init sequence. Release is therefore
-// synchronised and delayed. (clk32 itself only runs while pll_lock_hdmi is high.)
+// synchronised and delayed. (clk32 itself only runs while pll_lock_flash is high.)
 reg [1:0]  por_lock_s = 2'b00;
 reg [15:0] por_cnt    = 16'd0;
 reg        por_r      = 1'b1;
@@ -172,16 +174,16 @@ always @(posedge clk32) begin
 end
 wire por = por_r;
 
-pll_160m pll_hdmi_inst (
-    .clkout ( clk160        ),
+pll_135m pll_hdmi_inst (
+    .clkout ( clk135        ),
     .lock   ( pll_lock_hdmi ),
     .clkin  ( flash_clk     ),     // 96 MHz from flash_pll
     .reset  ( ~pll_lock_flash )    // wait until the 96 MHz input is stable
 );
 
 Gowin_CLKDIV clkdiv_inst (
-    .clkout ( clk32  ),
-    .hclkin ( clk160 ),
+    .clkout ( clk27  ),
+    .hclkin ( clk135 ),
     .resetn ( pll_lock_hdmi )
 );
 
@@ -200,6 +202,7 @@ flash_pll #(.PSDA(FLASH_PSDA))
 pll_flash_inst (
     .clkout  ( flash_clk         ),  // 96 MHz — logique flash
     .clkoutp ( flash_clk_shifted ),  // 96 MHz, phase FLASH_PSDA — horloge SPI physique
+    .clkout32( clk32             ),  // 96 MHz / 3 = 32.000 MHz — CPC system clock
     .lock    ( pll_lock_flash    ),
     .clkin   ( clk               )
 );
@@ -291,13 +294,12 @@ end
 // h_offset : décalage horizontal dans le line buffer scandoubler
 // Valeur calibrée visuellement via les boutons S1/S2 (voir ci-dessous)
 wire  [3:0] sys_hpos;   // OSD "H pos"
-wire  [1:0] sys_width;  // OSD "Width" (HDMI active width): 0 = 768 px (= 48 CRTC characters, the window of the RGB output), 1 = 800 px, 2 = 720 px (default, CEA 576p width, accepted by more sinks), 3 = the 768 px window shrunk into 720 px (timing as 720)
-wire        width_720 = sys_width[1];                 // 720 px active (values 2 and 3)
-wire        width_fit = (sys_width == 2'd3);          // 768in720: scandoubler scales 16 -> 15
-wire        width_800 = (sys_width == 2'd1);
+wire  [1:0] sys_width;  // OSD "Width" (HDMI active width, 27 MHz / 864 px row). The Companion cycles a list as (value + 1) mod entries, so the values follow the menu order 720 / 768in720 / 768: 0 = 720 px (CEA 576p width, accepted by all tested sinks), 1 = 768in720 (default: the 768 px window shrunk into 720 px, timing as 720), 2 = 768 px (= 48 CRTC characters, the window of the RGB output; narrow blanking 12+40+44, not accepted by every sink); 3 is not in the menu = 720 px. (Until 228356d: 0 = 768, 1 = 800, 2 = 720, 3 = 768in720.)
+wire        width_720 = (sys_width != 2'd2);          // 720 px active (values 0, 1 and 3)
+wire        width_fit = (sys_width == 2'd1);          // 768in720: scandoubler scales 16 -> 15
 // horizontal picture position: OSD "H pos", v = 0..15 shown as -8..+7 (plain unsigned value, the label is
 // only text). offset = 160 + 32*(v-8) = -96 + 32*v (mod 1024); default v=8 = 0 = offset 160, the centred picture.
-wire [9:0] h_offset_reg = 10'd928 + {1'b0, sys_hpos, 5'b00000} - (width_800 ? 10'd40 : (width_720 && !width_fit) ? 10'd0 : 10'd24);   // the window stays centred
+wire [9:0] h_offset_reg = 10'd928 + {1'b0, sys_hpos, 5'b00000} - ((width_720 && !width_fit) ? 10'd0 : 10'd24);   // the window stays centred
 
 // --- Mode calibration horizontale (décommenter pour ajuster H_OFFSET) ---
 // Utilise S1 (+32 pixels) et S2 (-32 pixels) pour décaler l'image en temps réel.
@@ -1274,7 +1276,7 @@ osd_u8g2 osd_inst (
     .grid_en        ( 1'b1            ),   // OSD fixed to the HDMI raster (not to the CPC HSync / VSync)
     .gx             ( hcx             ),
     .gy             ( hcy             ),
-    .gx_off         ( width_800 ? 10'd112 : width_720 ? 10'd152 : 10'd128 ),   // 512 - window centre column (400, 360 resp. 384)
+    .gx_off         ( width_720 ? 10'd152 : 10'd128 ),   // 512 - window centre column (360 resp. 384)
     .r_in           ( sl_r            ),
     .g_in           ( sl_g            ),
     .b_in           ( sl_b            ),
@@ -1507,8 +1509,9 @@ always @(posedge clk32) begin
 end
 
 video2hdmi video2hdmi_inst (
-    .clk_pixel_x5 ( clk160       ),  // 160 MHz TMDS
-    .clk_pixel    ( clk32        ),  // 32 MHz pixel
+    .clk_pixel_x5 ( clk135       ),  // 135 MHz TMDS
+    .clk_pixel    ( clk27        ),  // 27 MHz HDMI pixel clock (the video chain above runs on clk32, a line RAM sits in between)
+    .clk_sys      ( clk32        ),
     .vreset       ( vreset_any   ),  // sync HDMI au CPC, aligné hsync
     .v_start      ( v_start      ),  // row counter value at a full vreset (OSD 'V pos')
     .cy_arm       ( vp_arm       ),  // V pos / V lock: row counter load at the next row boundary
@@ -1519,7 +1522,7 @@ video2hdmi video2hdmi_inst (
     .load_en      ( rom_busy     ),  // ROM load progress bar: start-up and also loads while the CPC runs (was rom_rst = start-up only)
     .load_blk     ( rom_prog     ),
     .vmode        ( 2'd1         ),  // PAL 50 Hz hardcodé (évite bascule NTSC/PAL au boot)
-    .screen       ( sys_width    ),  // 0 = 768 px, 1 = 800 px, 2 / 3 = 720 px active width (OSD 'Width'; 3 = 768in720)
+    .screen       ( width_720 ? 2'd2 : 2'd0 ),  // 0 = 768 px (narrow blanking), else 720 px active width
     .fullscreen   ( sys_wide     ),  // AVI InfoFrame: 16:9 (full screen) instead of 4:3
     .r            ( vid_r        ),
     .g            ( vid_g        ),

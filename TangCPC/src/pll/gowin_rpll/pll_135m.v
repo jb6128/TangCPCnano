@@ -7,9 +7,10 @@
 //Device Version: C
 //Created Time: Sat Aug 19 10:17:50 2023
 
-// 96 MHz (from flash_pll) * 5 / 3 = 160.000 MHz (exact; VCO 640 MHz, PFD 32 MHz).
-// clk32 = 160 MHz / 5 = 32.000 MHz (before: 27 * 53 / 9 = 159 MHz -> clk32 = 31.8 MHz, 0.625 % slow).
-module pll_160m (clkout, lock, clkin, reset);
+// 96 MHz (from flash_pll) * 45 / 32 = 135.000 MHz (exact; VCO 540 MHz, PFD 3 MHz): HDMI TMDS bit clock (DDR, 5 x 27 MHz).
+// The 27 MHz HDMI pixel clock is 135 MHz / 5 (Gowin_CLKDIV). Same setting as the HdmiTest pixel PLL (timing A), which ran on
+// all tested sinks. (Until 228356d this PLL made 160 MHz = 5 x 32 MHz.)
+module pll_135m (clkout, lock, clkin, reset);
 
 output clkout;
 output lock;
@@ -26,9 +27,9 @@ assign gw_gnd = 1'b0;
 rPLL #(
     .FCLKIN("96"),
     .DYN_IDIV_SEL("false"),
-    .IDIV_SEL(2),
+    .IDIV_SEL(31),
     .DYN_FBDIV_SEL("false"),
-    .FBDIV_SEL(4),
+    .FBDIV_SEL(44),
     .DYN_ODIV_SEL("false"),
     .ODIV_SEL(4),
     .PSDA_SEL("0000"),
@@ -65,4 +66,4 @@ rPLL #(
 );
 
 
-endmodule //pll_160m
+endmodule //pll_135m

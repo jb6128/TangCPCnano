@@ -2,8 +2,11 @@
 // By Sameer Puri https://github.com/sameer
 
 // The original hdmi.sv generated its own timing completely independent.
-// This version synchronizes to an external sync signal which is expected to
-// have exactly half the horizontal refresh rate.
+// CPCTang: this HDMI generator runs on its own 27 MHz pixel clock (864 x 624, 31250 Hz / 50.08 Hz,
+// a standard 27 MHz HDMI mode that all tested sinks accept). It is NOT the clock of the CPC video chain
+// (clk32): the picture comes from a one-line RAM (video2hdmi.v), and the row number of every HDMI row is
+// taken from the row counter of the clk32 video chain (cy_in, sampled once per row). 864 pixels at 27 MHz
+// and 1024 at 32 MHz are both 32 us, so the two row rates are identical (same crystal).
 
 module hdmi 
 #(
@@ -37,17 +40,14 @@ module hdmi
     input logic			      clk_pixel,
     input logic			      clk_audio,
     // synchronous reset back to 0,0
-    input logic			      reset,
-    input logic			      cy_arm,   // pulse: at the next row boundary the row counter is loaded with cy_val
-    input logic [9:0]		      cy_val,
+    input logic			      reset,    // one clk_pixel pulse: row start moved to RESET_CX (aligns the row to the line RAM writer)
+    input logic [9:0]		      cy_in,    // row number of the clk32 video chain (stable for a whole row, sampled at the row start)
     input logic [9:0]		      frame_len, // HDMI frame height in rows (624 normally; V lock 'Follow' = CPC frame length)
-    output logic [9:0]		      cx_o,     // column / row counter, read by the V pos / V lock controller
-    output logic [9:0]		      cy_o,
-    input logic [9:0]		      v_start,  // row counter value loaded by reset (default 568)
+    output logic [9:0]		      rd_addr,  // line RAM read address; rd_data is registered, so it shows column cx one clock after rd_addr = cx
+    input logic [17:0]		      rd_data,  // {r[5:0], g[5:0], b[5:0]} of column cx
     input logic [1:0]		      stmode, // atari st video mode, 0=60hz ntsc, 1=50hz pal, 2=mono
     input logic			      fullscreen,
     input logic [1:0]		      screen,   // try to adopt to wide (4:3) screens
-    input logic [23:0]		      rgb, 
     input logic			      load_en,  // ROM load progress bar on/off
     input logic [4:0]		      load_blk, // filled cells 0..16 (25 pixels each)
     input logic [AUDIO_BIT_WIDTH-1:0] audio_sample_word [1:0],
@@ -90,7 +90,9 @@ wire [39:0] vtiming0  = {  10'd526, std?10'd480:10'd484,  10'd9,  10'd6 };
 wire [7:0] cea0 = 8'd2; // CEA is HDMI mode in group 1
    
 // PAL     832x576@50hz  aspect 1.44   948x576@50hz
-wire [43:0] htiming1  = { 11'd1024, (screen == 2'd0)?11'd768:(screen == 2'd1)?11'd800:11'd720, 11'd24, 11'd72 };  
+// 27 MHz: 864 px per row. 720 px: CEA blanking 12 + 64 + 68 (front porch + hsync + back porch);
+// screen == 0 (OSD Width '768 px'): 768 px with 12 + 40 + 44 (narrow, not accepted by every sink).
+wire [43:0] htiming1  = { 11'd864, (screen == 2'd0)?11'd768:11'd720, 11'd12, (screen == 2'd0)?11'd40:11'd64 };  
 wire [39:0] vtiming1  = {  10'd624, 10'd576,  10'd5,  10'd5 };
 wire [7:0] cea1 = fullscreen ? 8'd18 : 8'd17;   // 720x576p50: VIC 17 = 4:3, VIC 18 = 16:9
    
@@ -115,7 +117,8 @@ wire [10:0] screen_width      = timing[80:70];
 wire [10:0] hsync_pulse_start = timing[69:59];
 wire [10:0] hsync_pulse_size  = timing[58:48];
 
-wire [9:0] frame_height       = (stmode == 2'd1) ? frame_len : timing[47:38];   // PAL timing: variable frame height (the front porch, VSync and screen height stay, the back porch is what changes)
+reg  [9:0] frame_len_r = 10'd624;                                                 // frame_len, taken at the row start (with cy)
+wire [9:0] frame_height       = (stmode == 2'd1) ? frame_len_r : timing[47:38];   // PAL timing: variable frame height (the front porch, VSync and screen height stay, the back porch is what changes)
 wire [9:0] screen_height      = timing[37:28];
 wire [9:0] vsync_pulse_start  = timing[27:18];
 wire [9:0] vsync_pulse_size   = timing[17: 8];
@@ -124,17 +127,16 @@ wire [7:0] cea                = timing[7:0];
    
 assign invert = 2'b11;
 
-reg [10:0] cx;
-reg [9:0] cy;
-reg       cy_pv = 1'b0;     // a row-counter load is pending (applied at the next row boundary)
-reg [9:0] cy_pn;
+reg [10:0] cx = 11'd0;      // column / row counters: see below ('cy' is the row number of the clk32 chain)
+reg [9:0]  cy = 10'd623;
 // ROM load progress bar (start-up): 400 x 8 px box with a white frame, 16 cells of 25 px filled green.
-wire [10:0] bar_x     = (screen == 2'd0) ? 11'd24 : (screen == 2'd1) ? 11'd40 : 11'd0;    // progress bar stays centred in the 768 / 800 / 720 px window (the box itself is laid out for 720 px)
+wire [10:0] bar_x     = (screen == 2'd0) ? 11'd24 : 11'd0;    // progress bar stays centred in the 768 / 720 px window (the box itself is laid out for 720 px)
 wire [10:0] bx        = cx - bar_x;
 wire        bar_box   = bx >= 11'd158 && bx < 11'd562 && cy >= 10'd282 && cy < 10'd294 && cx >= bar_x;
 wire        bar_inner = bx >= 11'd160 && bx < 11'd560 && cy >= 10'd284 && cy < 10'd292 && cx >= bar_x;
 wire [8:0]  bar_fill  = {4'd0, load_blk} * 9'd25;
 wire        bar_on    = bar_inner && ({1'b0, bx} - 12'd160) < {3'd0, bar_fill};
+wire [23:0] rgb       = { rd_data[17:12], 2'b00, rd_data[11:6], 2'b00, rd_data[5:0], 2'b00 };
 wire [23:0] rgb_ovl   = !load_en ? rgb : bar_on ? 24'h40FF40 : bar_box ? 24'hFFFFFF : rgb;
 
 always_comb begin
@@ -149,32 +151,26 @@ always_comb begin
         vsync <= invert[1] ^ (cy >= screen_height + vsync_pulse_start && cy < screen_height + vsync_pulse_start + vsync_pulse_size);
 end
 
-localparam real VIDEO_RATE = 32E6;
+localparam real VIDEO_RATE = 27E6;
 
-// Wrap-around pixel position counters indicating the pixel to be generated
-// by the user in THIS clock and sent out in the NEXT clock.
-// reset synchronizes both cx and cy to the CPC video (one-shot at boot)
+// Pixel position counters indicating the pixel to be generated in THIS clock and sent out in the NEXT clock.
+// cx free-runs over the 864 columns of the 27 MHz row. 'reset' (CPC video alignment, one-shot) moves the row
+// start to RESET_CX columns from the wrap, i.e. the row starts 16 us after the clk32 row that feeds the line RAM:
+// the reader is then always behind the writer, and the writer of the next row is still 11 us behind the reader's
+// last column (768 px). cy is not counted here: it is the row number of the clk32 chain, sampled at the row start.
+localparam [10:0] RESET_CX = 11'd432;       // 864 - 432 = 432 clocks = 16 us until the next row start
 always_ff @(posedge clk_pixel)
 begin
     if (reset)
-    begin
-        cx <= 11'd0;
-        cy <= v_start;
-        cy_pv <= 1'b0;
-    end
+        cx <= RESET_CX;
     else
-    begin
         cx <= cx == frame_width-1'b1 ? 11'd0 : cx + 1'b1;
-        if (cy_arm) begin cy_pv <= 1'b1; cy_pn <= cy_val; end
-        if (cx == frame_width-1'b1) begin
-            // a loaded value (V pos / V lock correction) replaces the normal increment, once
-            cy <= cy_pv ? cy_pn : (cy >= frame_height-1'b1 ? 10'd0 : cy + 1'b1);
-            cy_pv <= 1'b0;
-        end
+    if (!reset && cx == frame_width-1'b1) begin
+        cy          <= cy_in;
+        frame_len_r <= frame_len;
     end
 end
-assign cx_o = cx[9:0];
-assign cy_o = cy;
+assign rd_addr = (cx == frame_width-1'b1) ? 10'd0 : 10'(cx + 11'd1);   // the RAM output is registered: column 0 is read in the last clock of the previous row
 
 // See Section 5.2
 logic video_data_period = 0;

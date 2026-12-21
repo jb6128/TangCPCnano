@@ -27,8 +27,8 @@ Added from other projects in this fork:
 | Upper ROM slots | Up to 16 slots in the OSD: single ROM files (16k), 16-slot ROM sets (256k), clear slot. A progress bar is shown while ROMs load. Slots 0 (BASIC) and 7 (DOS) have an internal (flash) and, optionally, an external ROM. | works |
 | Models | CPC 6128 (default), 664 and 464. | works |
 | CRTC type | OSD `CRTC type` 0 (HD6845S) or 1 (UM6845R); a change resets the machine. | works |
-| HDMI video | Scandoubler, H pos / V pos, H lock, V lock, 720, 768 or 800 px width, green monitor mode. OSD is fixed to the HDMI raster. | works (V lock: changing video modes can show dropouts) |
-| System clock | Exact 32.000 MHz system clock (PLL cascade 27 → 96 → 160 MHz), so the CPC runs at its real speed and pixel clock. | works |
+| HDMI video | Scandoubler, H pos / V pos, H lock, V lock, 720px / 768in720 / 768px width, green monitor mode. OSD is fixed to the HDMI raster. | works (V lock: changing video modes can show dropouts) |
+| System clock | Exact 32.000 MHz system clock (PLL cascade 27 → 96 MHz, divided by 3), HDMI runs at 27 MHz 576p50 (864×624 total). | works |
 | 15 kHz RGB + CSYNC | Original CPC timing on header pins (2 bits per colour, Hi-Z unless `RGB out` is On) for RGB-to-HDMI converters or a CRT; pixel phase offset adjustable. | works |
 | Start-up | ROM set / disk / tape mounts from `cpc.ini` are deferred until the cold reset is released, so the Companion and the core do not use the SD card at the same time. | works |
 | Status LEDs | The six on-board LED0-5 show DOS, disk, tape, ROM load, tape recording and CPC alive. | works |
@@ -56,7 +56,8 @@ Manic Miner needs `H lock: On`.
 
 Note:
 - `V lock` can cause the HDMI monitor to resync.
-- 720px crops 24px left and right of the border area. 768px looks best, however some monitors don't support 768px or 800px.
+- `Width`: 720px crops 24px left and right of the border area. 768px looks best, however some monitors don't support it, so 768in720 is the next best.
+- Use a good-quality HDMI cable.
 
 ### Floppy
 
