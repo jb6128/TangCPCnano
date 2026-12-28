@@ -240,6 +240,13 @@ always @* begin
     endcase
 end
 
+// Read data capture. The SDRAM clock is ~clk, so with CL=2 and burst length 1
+// the chip drives the data from about 1.5 to 2.5 clk cycles after the edge that
+// issues READ (plus pad and access delays). Sample on the falling edge at 2.5,
+// inside that window; ST_LATCH (edge 3) takes the value from this register.
+reg [31:0] dq_rd;
+always @(negedge clk) dq_rd <= IO_sdram_dq;
+
 always @(posedge clk) begin
     // Valeurs par défaut
     sd_cmd    <= CMD_NOP;
@@ -371,7 +378,9 @@ always @(posedge clk) begin
                 do_aref <= 1'b0;
 
                 // Priorité : Boot > VRAM > CPU > Auto-Refresh
-                if (boot_req_lat) begin
+                // !boot_ack / !cpu_ack: in the ack cycle the request latch is still set;
+                // without this the same access would run a second time.
+                if (boot_req_lat && !boot_ack) begin
                     // Transaction Boot (ROM loading / tape) — via latch persistant
                     do_boot  <= 1'b1;
                     ref_ok   <= 1'b0;
@@ -395,7 +404,7 @@ always @(posedge clk) begin
                     O_sdram_ba   <= vram_addr[21:20]; // banque
                     state    <= ST_CAS;               // tRCD = 1 cycle (31 ns)
 
-                end else if (cpu_req_lat) begin
+                end else if (cpu_req_lat && !cpu_ack) begin
                     // Transaction CPU — via latch persistant
                     do_cpu   <= 1'b1;
                     ref_ok   <= 1'b0;
@@ -496,32 +505,32 @@ always @(posedge clk) begin
 
             // --------------------------------------------------------
             // ST_LATCH : capture des données lues
-            //   Les données sont stables depuis le falling edge précédent.
+            //   Data taken from dq_rd (sampled half a clock earlier).
             // --------------------------------------------------------
             ST_LATCH: begin
-                // Les données sont présentes sur IO_sdram_dq
+                // data as captured on the falling edge before this one
                 if (do_vram) begin
                     ref_ok <= 1'b1;
                     // Lecture 16 bits : prendre D[15:0] ou D[31:16] selon lane
                     // vram_addr[0] = 0 → D[15:0], = 1 → D[31:16]
-                    vram_dout <= cur_addr[1] ? IO_sdram_dq[31:16] : IO_sdram_dq[15:0];
+                    vram_dout <= cur_addr[1] ? dq_rd[31:16] : dq_rd[15:0];
                 end else if (do_cpu) begin
                     c_valid <= 1'b1;                // fill the read cache with the whole word
                     c_tag   <= cur_addr[22:2];
-                    c_data  <= IO_sdram_dq;
+                    c_data  <= dq_rd;
                     case (cur_addr[1:0])
-                        2'b00: cpu_dout <= IO_sdram_dq[ 7: 0];
-                        2'b01: cpu_dout <= IO_sdram_dq[15: 8];
-                        2'b10: cpu_dout <= IO_sdram_dq[23:16];
-                        2'b11: cpu_dout <= IO_sdram_dq[31:24];
+                        2'b00: cpu_dout <= dq_rd[ 7: 0];
+                        2'b01: cpu_dout <= dq_rd[15: 8];
+                        2'b10: cpu_dout <= dq_rd[23:16];
+                        2'b11: cpu_dout <= dq_rd[31:24];
                     endcase
                     cpu_ack <= 1'b1;
                 end else if (do_boot) begin
                     case (cur_addr[1:0])
-                        2'b00: boot_dout <= IO_sdram_dq[ 7: 0];
-                        2'b01: boot_dout <= IO_sdram_dq[15: 8];
-                        2'b10: boot_dout <= IO_sdram_dq[23:16];
-                        2'b11: boot_dout <= IO_sdram_dq[31:24];
+                        2'b00: boot_dout <= dq_rd[ 7: 0];
+                        2'b01: boot_dout <= dq_rd[15: 8];
+                        2'b10: boot_dout <= dq_rd[23:16];
+                        2'b11: boot_dout <= dq_rd[31:24];
                     endcase
                     boot_ack <= 1'b1;
                 end

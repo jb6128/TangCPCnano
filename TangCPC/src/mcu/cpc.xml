@@ -15,6 +15,7 @@
     <action name="defaults">
       <set id="Y" value="0"/>
       <set id="c" value="1"/>
+      <set id="m" value="0"/>
       <set id="T" value="0"/>
       <set id="U" value="1"/>
       <set id="P" value="0"/>
@@ -172,6 +173,11 @@
       <list label="CRTC type:" id="c" default="1">
         <listentry label="0" value="0"/>
         <listentry label="1" value="1"/>
+      </list>
+      <list label="Brand:" id="m" default="0">
+        <listentry label="Amstrad" value="0"/>
+        <listentry label="Schneider" value="1"/>
+        <listentry label="Awa" value="2"/>
       </list>
       <list label="Volume:" id="V" default="4">
         <listentry label="0%" value="0"/>

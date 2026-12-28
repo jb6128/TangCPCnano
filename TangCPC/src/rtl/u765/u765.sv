@@ -45,7 +45,7 @@ module u765 #(parameter CYCLES = 20'd4000, SPECCY_SPEEDLOCK_HACK = 0)
 	output     [7:0] dout,      // i/o data out
 
 	input      [1:0] img_mounted, // signaling that new image has been mounted
-	input            img_wp,      // write protect. latched at img_mounted
+	input      [1:0] img_wp,      // write protect drive A / B, takes effect at once
 	input     [31:0] img_size,    // size of image in bytes
 	output reg[31:0] sd_lba,
 	output reg [1:0] sd_rd,
@@ -387,11 +387,12 @@ always @(posedge clk_sys) begin : fdc
 	buff_wait <= 0;
 	tinfo_wait <= 0;
 
+	image_wp <= img_wp;
+
 	//new image mounted
 	for(int i=0;i<2;i++) begin 
 		old_mounted[i] <= img_mounted[i];
 		if(~old_mounted[i] & img_mounted[i]) begin
-			image_wp[i] <= img_wp;
 			image_size[i] <= img_size;
 			image_scan_state[i] <= {1'b0, |img_size};
 			image_ready[i] <= 0;
@@ -588,7 +589,7 @@ always @(posedge clk_sys) begin : fdc
 				tinfo_addr <= {image_track_offsets_in[0], 8'h16}; //gap3 length
 				tinfo_wait <= 1;
 				seek_state[i_current_drive] <= 6;
-			end else begin
+			end else if (sd_busy_tinfo) begin   // keep it pending until sdcontrol took it
 				sd_rd_tinfo <= 0;
 			end
 
@@ -1169,7 +1170,9 @@ always @(posedge clk_sys) begin : fdc
 				buff_addr <= i_seek_pos[8:0];
 				buff_wait <= 1;
 				state <= COMMAND_RW_DATA_EXEC6;
-			end else begin
+			// clear only once sdcontrol has taken the request; while it is busy
+			// with a mount or track info read the request must stay pending
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end
@@ -1225,7 +1228,9 @@ always @(posedge clk_sys) begin : fdc
 				end else begin
 					i_timeout <= i_timeout - 1'd1;
 				end
-			end else begin
+			// clear only once sdcontrol has taken the request; while it is busy
+			// with a mount or track info read the request must stay pending
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end
@@ -1284,7 +1289,9 @@ always @(posedge clk_sys) begin : fdc
 					if (~i_mt | hds | ~image_sides[ds0]) i_r <= i_r + 1'd1;
 					state <= COMMAND_RW_DATA_EXEC2;
 				end
-			end else begin
+			// clear only once sdcontrol has taken the request; while it is busy
+			// with a mount or track info read the request must stay pending
+			end else if (sd_busy_sector) begin
 				sd_rd_sector <= 0;
 				sd_wr_sector <= 0;
 			end

@@ -9,7 +9,7 @@
 
 // 96 MHz (from flash_pll) * 45 / 32 = 135.000 MHz (exact; VCO 540 MHz, PFD 3 MHz): HDMI TMDS bit clock (DDR, 5 x 27 MHz).
 // The 27 MHz HDMI pixel clock is 135 MHz / 5 (Gowin_CLKDIV). Same setting as the HdmiTest pixel PLL (timing A), which ran on
-// all tested sinks. (Until 228356d this PLL made 160 MHz = 5 x 32 MHz.)
+// all tested sinks. (Until 228356d (v1.4) this PLL made 160 MHz = 5 x 32 MHz.)
 module pll_135m (clkout, lock, clkin, reset);
 
 output clkout;

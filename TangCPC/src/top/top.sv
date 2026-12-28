@@ -94,7 +94,7 @@ assign bl616_mon_tx = sys_snap ? snap_tx : uart_rx;
 //              its fixed /3 output CLKOUTD3 -> 32.000 MHz = clk32 (CPC system clock, exact)
 //   pll_135m : 96 MHz * 45 / 32 -> 135.000 MHz (HDMI TMDS bit clock, DDR), exact
 //              via CLKDIV /5 -> 27.000 MHz = clk27 (HDMI pixel clock: 864 x 624 = 50.08 Hz, the same row rate as clk32 / 1024)
-//   (until 228356d: pll_160m 96 MHz * 5 / 3 = 160 MHz, CLKDIV /5 = clk32, HDMI at 32 MHz; before 0ce5820: 27 * 53 / 9 = 159 MHz)
+//   (until 228356d (v1.4): pll_160m 96 MHz * 5 / 3 = 160 MHz, CLKDIV /5 = clk32, HDMI at 32 MHz; before 0ce5820: 27 * 53 / 9 = 159 MHz)
 // ---------------------------------------------------------------------------
 wire clk135;
 wire clk27;
@@ -294,7 +294,7 @@ end
 // h_offset : décalage horizontal dans le line buffer scandoubler
 // Valeur calibrée visuellement via les boutons S1/S2 (voir ci-dessous)
 wire  [3:0] sys_hpos;   // OSD "H pos"
-wire  [1:0] sys_width;  // OSD "Width" (HDMI active width, 27 MHz / 864 px row). The Companion cycles a list as (value + 1) mod entries, so the values follow the menu order 720 / 768in720 / 768: 0 = 720 px (CEA 576p width, accepted by all tested sinks), 1 = 768in720 (default: the 768 px window shrunk into 720 px, timing as 720), 2 = 768 px (= 48 CRTC characters, the window of the RGB output; narrow blanking 12+40+44, not accepted by every sink); 3 is not in the menu = 720 px. (Until 228356d: 0 = 768, 1 = 800, 2 = 720, 3 = 768in720.)
+wire  [1:0] sys_width;  // OSD "Width" (HDMI active width, 27 MHz / 864 px row). The Companion cycles a list as (value + 1) mod entries, so the values follow the menu order 720 / 768in720 / 768: 0 = 720 px (CEA 576p width, accepted by all tested sinks), 1 = 768in720 (default: the 768 px window shrunk into 720 px, timing as 720), 2 = 768 px (= 48 CRTC characters, the window of the RGB output; narrow blanking 12+40+44, not accepted by every sink); 3 is not in the menu = 720 px. (Until 228356d (v1.4): 0 = 768, 1 = 800, 2 = 720, 3 = 768in720.)
 wire        width_720 = (sys_width != 2'd2);          // 720 px active (values 0, 1 and 3)
 wire        width_fit = (sys_width == 2'd1);          // 768in720: scandoubler scales 16 -> 15
 // horizontal picture position: OSD "H pos", v = 0..15 shown as -8..+7 (plain unsigned value, the label is
@@ -473,17 +473,20 @@ wire  [1:0] sys_reset_w;
 // the firmware rescans the upper ROMs and the video sync (vreset) is re-aligned.
 // A ROM load only freezes the Z80 (cpu_hold = rom_busy); there is no reset any more. A new ROM is
 // found by the firmware at the next reset, which the user triggers from the OSD when wanted.
-// OSD "Model" (6128/664/464) and "CRTC type": a change of the setting triggers a reset of ~32 ms so that the other ROM
+// OSD "Model" (6128/664/464), "CRTC type" and "Brand": a change of the setting triggers a reset of ~32 ms so that the other ROM
 // set is used immediately (the core samples the model while it is in reset).
 wire  [1:0] sys_model;
 wire        sys_crtc;
+wire  [1:0] sys_brand;
 reg   [1:0] model_d = 2'd0;
 reg         crtc_d = 1'b1;
+reg   [1:0] brand_d = 2'd0;
 reg  [20:0] model_rst_cnt = 21'd0;
 always @(posedge clk32) begin
     model_d <= sys_model;
     crtc_d  <= sys_crtc;
-    if (model_d != sys_model || crtc_d != sys_crtc) model_rst_cnt <= 21'h1FFFFF;
+    brand_d <= sys_brand;
+    if (model_d != sys_model || crtc_d != sys_crtc || brand_d != sys_brand) model_rst_cnt <= 21'h1FFFFF;
     else if (model_rst_cnt != 21'd0) model_rst_cnt <= model_rst_cnt - 21'd1;
 end
 wire        model_rst = (model_rst_cnt != 21'd0);
@@ -680,6 +683,7 @@ cpc_core #(.FLASH_READ_DELAY(FLASH_READ_DELAY)) core_inst (
     .sys_reset       ( cpc_reset_w           ),
     .model           ( sys_model             ),
     .crtc_type       ( sys_crtc              ),
+    .brand           ( sys_brand             ),
     .tape_in         ( tape_in_w             ),
     .tape_motor      ( tape_motor_w          ),
     .tape_out        ( tape_out_w            ),
@@ -954,6 +958,7 @@ sysctrl sysctrl_inst (
     .system_wide         ( sys_wide         ),
     .system_model       ( sys_model        ),
     .system_crtc        ( sys_crtc         ),
+    .system_brand       ( sys_brand        ),
     .system_hpos         ( sys_hpos         ),
     .system_tape_inv     ( sys_tape_inv     ),
     .system_tape_prot    ( sys_tape_prot    ),
@@ -1512,6 +1517,7 @@ video2hdmi video2hdmi_inst (
     .clk_pixel_x5 ( clk135       ),  // 135 MHz TMDS
     .clk_pixel    ( clk27        ),  // 27 MHz HDMI pixel clock (the video chain above runs on clk32, a line RAM sits in between)
     .clk_sys      ( clk32        ),
+    .pll_lock     ( pll_lock_hdmi ),  // TMDS serializer reset
     .vreset       ( vreset_any   ),  // sync HDMI au CPC, aligné hsync
     .v_start      ( v_start      ),  // row counter value at a full vreset (OSD 'V pos')
     .cy_arm       ( vp_arm       ),  // V pos / V lock: row counter load at the next row boundary

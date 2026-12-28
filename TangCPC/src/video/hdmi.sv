@@ -41,6 +41,7 @@ module hdmi
     input logic			      clk_audio,
     // synchronous reset back to 0,0
     input logic			      reset,    // one clk_pixel pulse: row start moved to RESET_CX (aligns the row to the line RAM writer)
+    input logic			      serializer_reset, // TMDS serializers: power-on / PLL lock loss only
     input logic [9:0]		      cy_in,    // row number of the clk32 video chain (stable for a whole row, sampled at the row start)
     input logic [9:0]		      frame_len, // HDMI frame height in rows (624 normally; V lock 'Follow' = CPC frame length)
     output logic [9:0]		      rd_addr,  // line RAM read address; rd_data is registered, so it shows column cx one clock after rd_addr = cx
@@ -297,6 +298,6 @@ generate
     end
 endgenerate
 
-serializer #(.NUM_CHANNELS(NUM_CHANNELS)) serializer(.clk_pixel(clk_pixel), .clk_pixel_x5(clk_pixel_x5), .reset(reset), .tmds_internal(tmds_internal), .tmds(tmds), .tmds_clock(tmds_clock));
+serializer #(.NUM_CHANNELS(NUM_CHANNELS)) serializer(.clk_pixel(clk_pixel), .clk_pixel_x5(clk_pixel_x5), .reset(serializer_reset), .tmds_internal(tmds_internal), .tmds(tmds), .tmds_clock(tmds_clock));
    
 endmodule

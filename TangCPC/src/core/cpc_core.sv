@@ -55,6 +55,8 @@ module cpc_core #(
     input     [1:0] model,
     // OSD "CRTC type": 0 = type 0 (HD6845S, a real CPC 6128), 1 = type 1 (UM6845R). Sampled while the CPC is in reset.
     input           crtc_type,
+    // OSD "Brand": 0 = Amstrad, 1 = Schneider, 2 = Awa (PCB links LK1..LK3, read by the firmware at startup)
+    input     [1:0] brand,
 
     // Cassette : signal lu par le PPI (port B bit 7) et relais moteur (port C bit 4)
     input           tape_in,
@@ -688,7 +690,10 @@ Amstrad_motherboard mb (
     .ext_key        ( ext_key       ),
 
     // Configuration matérielle
-    .ppi_jumpers    ( 4'hF          ),  // jumpers standards CPC 6128
+    // PPI port B bits 4..1 = {LK4 (open = 50 Hz), LK3, LK2, LK1}; a fitted link reads 0
+    .ppi_jumpers    ( brand == 2'd1 ? 4'hD :     // Schneider: LK2
+                      brand == 2'd2 ? 4'hC :     // Awa: LK1 + LK2
+                                      4'hF ),    // Amstrad: none
     .crtc_type      ( crtc_type     ),  // CRTC type 0 / 1 (OSD)
     .sync_filter    ( 1'b1          ),  // crt_filter (robust vsync/hsync). Test 5a97f8d with 1'b0 (raw GA sync): CSYNC ok, HDMI unchanged, no RGB flicker gain -> kept at 1
     .no_wait        ( 1'b0          ),  // wait states GA40010 actifs

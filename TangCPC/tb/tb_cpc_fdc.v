@@ -6,7 +6,7 @@ module u765 #(parameter CYCLES=0, parameter SPECCY_SPEEDLOCK_HACK=0) (
     input clk_sys, input ce, input reset,
     input [1:0] ready, input [1:0] motor, input [1:0] available, input fast,
     input a0, input nRD, input nWR, input [7:0] din, output [7:0] dout,
-    input [1:0] img_mounted, input img_wp, input [31:0] img_size,
+    input [1:0] img_mounted, input [1:0] img_wp, input [31:0] img_size,
     output [31:0] sd_lba, output [1:0] sd_rd, output [1:0] sd_wr, input sd_ack,
     input [8:0] sd_buff_addr, input [7:0] sd_buff_dout, output [7:0] sd_buff_din,
     input sd_buff_wr);

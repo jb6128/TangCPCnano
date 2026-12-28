@@ -84,9 +84,6 @@ module cpc_fdc (
     end
     initial ready = 2'b00;
 
-    // write protect is latched by the u765 at the img_mounted edge
-    wire img_wp = (img_mounted[0] & wprot[0]) | (img_mounted[1] & wprot[1]);
-
     //------------------------------------------------------------------------
     // the controller
     //------------------------------------------------------------------------
@@ -107,7 +104,7 @@ module cpc_fdc (
         .dout         ( fdc_dout                  ),
 
         .img_mounted  ( img_mounted               ),
-        .img_wp       ( img_wp                    ),
+        .img_wp       ( wprot                     ),
         .img_size     ( img_size                  ),
         .sd_lba       ( sd_lba                    ),
         .sd_rd        ( sd_rd                     ),

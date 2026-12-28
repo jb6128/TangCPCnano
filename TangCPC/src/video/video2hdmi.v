@@ -4,12 +4,15 @@
 //   clk_sys domain : vcnt (virtual cx / cy raster used by scandoubler, OSD and V controller), line RAM writer
 //   clk_pixel domain (27 MHz): hdmi.sv (864 x 624, TMDS at clk_pixel_x5 = 135 MHz), line RAM reader, 48 kHz audio clock
 // Crossings: vreset (toggle + 3 FF), cy / frame_len / load / width options (2 FF, stable over a row; cy changes at
-// the virtual row boundary, the clock domain samples it 16 us later), pixel data (line RAM, distance >= 11 us).
+// the virtual row boundary, the clock domain samples it 16 us later), pixel data (line RAM, distance >= 11 us),
+// audio samples (registered in clk32 after the falling edge of clk_audio).
+// syn_srlstyle: keeps the 2-FF synchronizers as flip-flops (Gowin otherwise packs cy / frame_len into distributed RAM).
 
 module video2hdmi (
           input clk_pixel_x5,   // 135 MHz HDMI clock
           input clk_pixel,      // 27 MHz HDMI pixel clock
           input clk_sys,        // 32 MHz CPC video chain (pixel data, raster counters)
+          input pll_lock,       // HDMI PLL locked (asynchronous)
 
           // video control inputs (clk_sys)
           input        vreset,   // top/left pixel reached
@@ -37,7 +40,7 @@ module video2hdmi (
 	  output       tmds_clk_p,
 	  output [2:0] tmds_d_n,
 	  output [2:0] tmds_d_p  
-);
+) /* synthesis syn_srlstyle = "registers" */;
 
 parameter          PIXEL_CLOCK = 27_000_000;   
 
@@ -77,15 +80,49 @@ always @(posedge clk_pixel) begin
 end
 wire reset27 = vr_s[2] ^ vr_s[1];
 
+// Reset of the TMDS serializers (OSER10): only at power-on and after a loss of the PLL lock, not at vreset (moving
+// the row start does not concern them). Released 2^16 clocks (2.4 ms) after the lock, synchronous to clk_pixel.
+reg [1:0]  lock_s  = 2'b00;
+reg [15:0] ser_cnt = 16'd0;
+reg        ser_rst = 1'b1 /* synthesis syn_preserve = 1 */;
+always @(posedge clk_pixel or negedge pll_lock) begin
+    if (!pll_lock) begin
+        lock_s  <= 2'b00;
+        ser_cnt <= 16'd0;
+        ser_rst <= 1'b1;
+    end else begin
+        lock_s <= {lock_s[0], 1'b1};
+        if (lock_s[1] && ser_rst) begin
+            ser_cnt <= ser_cnt + 16'd1;
+            if (&ser_cnt) ser_rst <= 1'b0;
+        end
+    end
+end
+
 // generate 48khz audio clock, exact on average (27 MHz is not a multiple of 96 kHz)
-reg clk_audio = 1'b0;
-reg [25:0] aacc = 26'd0;
+// syn_preserve: without it the synthesis merges clk_audio with aacc[6] (both toggle together), and the accumulator
+// then shows up in the timing report as logic behind the audio clock.
+reg clk_audio = 1'b0 /* synthesis syn_preserve = 1 */;
+reg [25:0] aacc = 26'd0 /* synthesis syn_preserve = 1 */;
 always @(posedge clk_pixel) begin
     if (aacc + 26'd96000 >= PIXEL_CLOCK) begin
         aacc <= aacc + 26'd96000 - PIXEL_CLOCK;
         clk_audio <= ~clk_audio;
     end else
         aacc <= aacc + 26'd96000;
+end
+
+// audio handover clk32 -> clk_audio: 'audio' is combinational logic (PSG mix, tape sound, volume). It is registered
+// in clk32 just after each falling edge of clk_audio and is then stable when hdmi takes it at the rising edge,
+// half an audio period (10.4 us) later.
+reg [2:0]  ca_s = 3'b000;
+reg [15:0] audio_l_hold = 16'd0, audio_r_hold = 16'd0;
+always @(posedge clk_sys) begin
+    ca_s <= {ca_s[1:0], clk_audio};
+    if (ca_s[2] && !ca_s[1]) begin
+        audio_l_hold <= audio[0];
+        audio_r_hold <= audio[1];
+    end
 end
 
 wire [2:0] tmds;
@@ -99,7 +136,7 @@ hdmi #(
   .clk_pixel_x5(clk_pixel_x5),
   .clk_pixel(clk_pixel),
   .clk_audio(clk_audio),
-  .audio_sample_word( { audio[0], audio[1] } ),
+  .audio_sample_word( { audio_l_hold, audio_r_hold } ),
   .tmds(tmds),
   .tmds_clock(tmds_clock),
 
@@ -108,6 +145,7 @@ hdmi #(
   .screen(op_s2[3:2]),
   .fullscreen(op_s2[1]),
   .reset(reset27),   // signal to synchronize HDMI
+  .serializer_reset(ser_rst),
   .cy_in(cy_s2),
   .frame_len(fl_s2),
   .rd_addr(rd_addr),
